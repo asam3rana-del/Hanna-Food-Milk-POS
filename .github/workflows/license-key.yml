@@ -1,0 +1,82 @@
+# Hanna Food Milk — license key banao (phone se bhi): GitHub > Actions > "License key" > Run workflow.
+# Device ID (dukandar ki License screen se) + plan do; key run ke "Summary" mein milegi — copy kar ke WhatsApp karein.
+# Zaroori (ek dafa): repo Settings > Secrets and variables > Actions > secret HANNA_LICENSE_PRIVATE_KEY =
+# hanna_food_license_private.key file ki poori ek line (sirf aap ke paas; Hanna POS wali key se ALAG).
+name: License key
+
+on:
+  workflow_dispatch:
+    inputs:
+      device_id:
+        description: 'Device ID (jaise HB7K-2M9Q-X4TZ)'
+        required: true
+      plan:
+        description: 'Plan'
+        type: choice
+        options: [yearly, monthly, lifetime, days]
+        default: yearly
+      amount:
+        description: 'Kitne: yearly = saal, monthly = mahine, days = din (lifetime mein ignore)'
+        required: false
+        default: '1'
+      customer:
+        description: 'Dukaan ka naam (license mein likha jata hai). Repo public ho to Summary sab ko nazar aati hai'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  issue:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet cryptography
+      - name: Issue key
+        env:
+          HANNA_LICENSE_PRIVATE_KEY: ${{ secrets.HANNA_LICENSE_PRIVATE_KEY }}
+          DEVICE: ${{ inputs.device_id }}
+          PLAN: ${{ inputs.plan }}
+          AMOUNT: ${{ inputs.amount }}
+          CUSTOMER: ${{ inputs.customer }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HANNA_LICENSE_PRIVATE_KEY:-}" ]; then
+            echo "::error::Secret HANNA_LICENSE_PRIVATE_KEY nahi mila (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          case "$AMOUNT" in ''|*[!0-9]*) echo "::error::Amount sirf number (jaise 1)"; exit 1 ;; esac
+          [ "$AMOUNT" -ge 1 ] || { echo "::error::Amount kam az kam 1"; exit 1; }
+          case "$PLAN" in
+            yearly)   EXTRA="--days $((AMOUNT * 365))" ;;
+            monthly)  EXTRA="--days $((AMOUNT * 30))" ;;
+            days)     EXTRA="--days $AMOUNT" ;;
+            lifetime) EXTRA="--lifetime" ;;
+          esac
+          # Private key sirf is runner ki temp file mein (log mein nahi), kaam ke baad mita di jati hai.
+          KEYFILE="$RUNNER_TEMP/k/hanna_food_license_private.key"
+          mkdir -p "$(dirname "$KEYFILE")"
+          umask 077
+          printf '%s' "$HANNA_LICENSE_PRIVATE_KEY" > "$KEYFILE"
+          OUT=$(python3 tools/license/hanna_license.py issue --device "$DEVICE" --shop "$CUSTOMER" --plan "$PLAN" $EXTRA --key "$KEYFILE")
+          rm -rf "$RUNNER_TEMP/k"
+          KEY=$(printf '%s\n' "$OUT" | tail -n 1)
+          EXP=$(printf '%s\n' "$OUT" | sed -n 's/^Expiry : //p')
+          DEV=$(printf '%s\n' "$OUT" | sed -n 's/^Device : //p')
+          {
+            echo "## Hanna Food Milk license key"
+            echo ""
+            echo "**Gahak:** ${CUSTOMER:-—}  "
+            echo "**Device:** $DEV  "
+            echo "**Plan:** $PLAN  •  **Expiry:** $EXP"
+            echo ""
+            echo '```'
+            echo "$KEY"
+            echo '```'
+            echo ""
+            echo "Ye poori key copy kar ke dukandar ko bhejein — wo License screen mein paste kar ke ACTIVATE dabaye."
+          } >> "$GITHUB_STEP_SUMMARY"
