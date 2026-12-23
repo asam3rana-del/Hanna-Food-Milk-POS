@@ -15,7 +15,10 @@ class SupplierRepository {
   /// aur supplier ka naam search mein nahi aata tha.)
   Stream<List<Supplier>> watchAll() => watchWithInitial(_controller, listAll);
 
-  Future<void> _notify() async {
+  Future<void> _notify() => AppDatabase.instance.afterCommit('suppliers', _emit);
+
+  Future<void> _emit() async {
+    if (!_controller.hasListener) return;
     final rows = await listAll();
     if (!_controller.isClosed) _controller.add(rows);
   }
@@ -25,7 +28,7 @@ class SupplierRepository {
   Future<void> refresh() => _notify();
 
   Future<List<Supplier>> listAll() async {
-    final db = await AppDatabase.instance.database;
+    final db = await AppDatabase.instance.executor;
     final rows = await db.query('suppliers', orderBy: 'name COLLATE NOCASE ASC');
     return rows.map(Supplier.fromMap).toList();
   }

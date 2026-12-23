@@ -1273,7 +1273,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         crossAxisCount: cols,
         mainAxisSpacing: 12,
         crossAxisSpacing: 12,
-        mainAxisExtent: extent,
+        // Mobile par text bara rakha ho to card bhi utna uncha (likhai na kate).
+        mainAxisExtent: extent + 90 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 1.0),
       ),
       itemCount: actions.length,
       itemBuilder: (_, i) => _actionCard(actions[i], p),

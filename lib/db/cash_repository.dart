@@ -181,9 +181,8 @@ class CashRepository {
 
     final plan = planCashEntry(type: type, category: category, misc: misc, note: note);
     final now = DateTime.now().millisecondsSinceEpoch;
-    final db = await AppDatabase.instance.database;
 
-    await db.transaction((txn) async {
+    await AppDatabase.instance.atomic((txn) async {
       if (plan.createsExpense) {
         // Same code path as the Expense screen (ExpenseRepository), so the
         // Expense + linked cash OUT row can never be written two different ways.

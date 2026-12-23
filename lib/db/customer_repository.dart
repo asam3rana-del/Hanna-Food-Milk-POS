@@ -14,7 +14,10 @@ class CustomerRepository {
   /// (Pehle sirf pehla subscriber list pata tha — screen dobara khulne par list khali reh jati thi.)
   Stream<List<Customer>> watchAll() => watchWithInitial(_controller, listAll);
 
-  Future<void> _notify() async {
+  Future<void> _notify() => AppDatabase.instance.afterCommit('customers', _emit);
+
+  Future<void> _emit() async {
+    if (!_controller.hasListener) return; // koi screen sun nahi rahi: poori table parhna bekaar (bill save sust hota tha)
     final rows = await listAll();
     if (!_controller.isClosed) _controller.add(rows);
   }
@@ -24,7 +27,7 @@ class CustomerRepository {
   Future<void> refresh() => _notify();
 
   Future<List<Customer>> listAll() async {
-    final db = await AppDatabase.instance.database;
+    final db = await AppDatabase.instance.executor;
     final rows = await db.query('customers', orderBy: 'name COLLATE NOCASE ASC');
     return rows.map(Customer.fromMap).toList();
   }

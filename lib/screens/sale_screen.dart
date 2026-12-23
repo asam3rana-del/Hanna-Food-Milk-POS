@@ -2752,9 +2752,12 @@ class _SaleScreenState extends State<SaleScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(width: 8),
-                TextButton(
-                  onPressed: _openSplitPaymentDialog,
-                  child: Text(Loc.t('+ Split Payment (multiple methods)', '+ ادائیگی تقسیم کریں (ایک سے زیادہ طریقے)')),
+                Expanded(
+                  child: TextButton(
+                    onPressed: _openSplitPaymentDialog,
+                    child: Text(Loc.t('+ Split Payment (multiple methods)', '+ ادائیگی تقسیم کریں (ایک سے زیادہ طریقے)'),
+                        maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center),
+                  ),
                 ),
               ],
             )

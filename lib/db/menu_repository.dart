@@ -142,55 +142,57 @@ class MenuRepository {
     double? cost,
     double openingStock = 0,
   }) async {
-    if (!Session.isAdmin) throw const MenuException('Item sirf Admin bana ya badal sakta hai');
-    final n = name.trim();
-    if (n.isEmpty) throw const MenuException('Item ka naam likhen');
-    if (unit.trim().isEmpty) throw const MenuException('Unit chunein');
-    for (final v in [price, halfPrice, cost ?? 0, openingStock]) {
-      if (!v.isFinite || v < 0) throw const MenuException('Rate sahi likhen');
-    }
-    final half = halfPrice > 0;
-    if (half && price > 0 && halfPrice > price) throw const MenuException('Aadhi plate ka rate poori se zyada nahi ho sakta');
-    final db = await _db;
-    final dup = await db.rawQuery('SELECT barcode FROM products WHERE LOWER(TRIM(name)) = ? AND barcode != ? LIMIT 1',
-        [n.toLowerCase(), existing?.barcode ?? '']);
-    if (dup.isNotEmpty) throw MenuException('"$n" pehle se maujood hai');
+    return AppDatabase.instance.atomic((_) async {
+      if (!Session.isAdmin) throw const MenuException('Item sirf Admin bana ya badal sakta hai');
+      final n = name.trim();
+      if (n.isEmpty) throw const MenuException('Item ka naam likhen');
+      if (unit.trim().isEmpty) throw const MenuException('Unit chunein');
+      for (final v in [price, halfPrice, cost ?? 0, openingStock]) {
+        if (!v.isFinite || v < 0) throw const MenuException('Rate sahi likhen');
+      }
+      final half = halfPrice > 0;
+      if (half && price > 0 && halfPrice > price) throw const MenuException('Aadhi plate ka rate poori se zyada nahi ho sakta');
+      final db = await AppDatabase.instance.executor;
+      final dup = await db.rawQuery('SELECT barcode FROM products WHERE LOWER(TRIM(name)) = ? AND barcode != ? LIMIT 1',
+          [n.toLowerCase(), existing?.barcode ?? '']);
+      if (dup.isNotEmpty) throw MenuException('"$n" pehle se maujood hai');
 
-    final category = switch (section) { MenuSection.milk => 'Milk', MenuSection.raw => 'Kacha Maal', _ => 'Food' };
-    await CategoryRepository.instance.insert(m.Category(category));
-    for (final u in [unit, if (half) kHalfUnit]) {
-      await UnitRepository.instance.insert(m.UnitType(u));
-    }
+      final category = switch (section) { MenuSection.milk => 'Milk', MenuSection.raw => 'Kacha Maal', _ => 'Food' };
+      await CategoryRepository.instance.insert(m.Category(category));
+      for (final u in [unit, if (half) kHalfUnit]) {
+        await UnitRepository.instance.insert(m.UnitType(u));
+      }
 
-    final barcode = existing?.barcode ?? 'P${DateTime.now().microsecondsSinceEpoch}';
-    // Pehle se half set hai aur ab hata diya: purani unit chhodi nahi jati jab tak koi aur ladder na ho.
-    final wasHalf = existing?.secondaryUnit == kHalfUnit;
-    final secondary = half ? kHalfUnit : (wasHalf ? '' : existing?.secondaryUnit ?? '');
-    final secondaryQty = half ? 2.0 : (wasHalf ? 0.0 : existing?.secondaryUnitQty ?? 0.0);
-    final p = (existing ?? Product(barcode: barcode, name: n)).copyWith(
-      name: n,
-      category: existing == null || existing.category.isEmpty ? category : existing.category,
-      unit: unit.trim(),
-      salePrice: price,
-      cost: cost ?? existing?.cost ?? 0,
-      secondaryUnit: secondary,
-      secondaryUnitQty: secondaryQty,
-      // Aam Sale screen bhi poori plate se shuru ho, aadhi se nahi.
-      defaultUnitIndex: half ? 0 : null,
-      quickSaleDefaultUnitIndex: half ? 0 : null,
-      stock: existing == null ? openingStock * (half ? 2 : 1) : null,
-      openingStock: existing == null ? openingStock * (half ? 2 : 1) : null,
-      updatedAt: DateTime.now().millisecondsSinceEpoch,
-      dirty: true,
-    );
-    await ProductRepository.instance.upsert(p, isNew: existing == null);
-    final cur = await db.query('fm_menu', where: 'barcode=?', whereArgs: [barcode], limit: 1);
-    final sort = cur.isNotEmpty
-        ? (cur.first['sortNo'] as num).toInt()
-        : ((await db.rawQuery('SELECT COALESCE(MAX(sortNo),0)+1 AS n FROM fm_menu')).first['n'] as num).toInt();
-    await db.insert('fm_menu', {'barcode': barcode, 'section': section, 'halfPrice': halfPrice, 'sortNo': sort},
-        conflictAlgorithm: ConflictAlgorithm.replace);
-    return barcode;
+      final barcode = existing?.barcode ?? 'P${DateTime.now().microsecondsSinceEpoch}';
+      // Pehle se half set hai aur ab hata diya: purani unit chhodi nahi jati jab tak koi aur ladder na ho.
+      final wasHalf = existing?.secondaryUnit == kHalfUnit;
+      final secondary = half ? kHalfUnit : (wasHalf ? '' : existing?.secondaryUnit ?? '');
+      final secondaryQty = half ? 2.0 : (wasHalf ? 0.0 : existing?.secondaryUnitQty ?? 0.0);
+      final p = (existing ?? Product(barcode: barcode, name: n)).copyWith(
+        name: n,
+        category: existing == null || existing.category.isEmpty ? category : existing.category,
+        unit: unit.trim(),
+        salePrice: price,
+        cost: cost ?? existing?.cost ?? 0,
+        secondaryUnit: secondary,
+        secondaryUnitQty: secondaryQty,
+        // Aam Sale screen bhi poori plate se shuru ho, aadhi se nahi.
+        defaultUnitIndex: half ? 0 : null,
+        quickSaleDefaultUnitIndex: half ? 0 : null,
+        stock: existing == null ? openingStock * (half ? 2 : 1) : null,
+        openingStock: existing == null ? openingStock * (half ? 2 : 1) : null,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+        dirty: true,
+      );
+      await ProductRepository.instance.upsert(p, isNew: existing == null);
+      final cur = await db.query('fm_menu', where: 'barcode=?', whereArgs: [barcode], limit: 1);
+      final sort = cur.isNotEmpty
+          ? (cur.first['sortNo'] as num).toInt()
+          : ((await db.rawQuery('SELECT COALESCE(MAX(sortNo),0)+1 AS n FROM fm_menu')).first['n'] as num).toInt();
+      await db.insert('fm_menu', {'barcode': barcode, 'section': section, 'halfPrice': halfPrice, 'sortNo': sort},
+          conflictAlgorithm: ConflictAlgorithm.replace);
+      return barcode;
+    });
   }
 
   /// Nayi dukaan ka menu ek dabane par. [prices]: naam -> (poori, aadhi). Jo pehle se hai wo chhor diya jata hai.

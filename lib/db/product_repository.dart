@@ -40,7 +40,10 @@ class ProductRepository {
   /// (Pehle sirf pehla subscriber list pata tha — screen dobara khulne par list khali reh jati thi.)
   Stream<List<Product>> watchAll() => watchWithInitial(_controller, listAll);
 
-  Future<void> _notify() async {
+  Future<void> _notify() => AppDatabase.instance.afterCommit('products', _emit);
+
+  Future<void> _emit() async {
+    if (!_controller.hasListener) return; // koi screen sun nahi rahi: poori table parhna bekaar (bill save sust hota tha)
     final rows = await listAll();
     if (!_controller.isClosed) _controller.add(rows);
   }
@@ -58,7 +61,7 @@ class ProductRepository {
 
   /// Mirrors `find(code): Product?`.
   Future<Product?> find(String barcode) async {
-    final db = await AppDatabase.instance.database;
+    final db = await AppDatabase.instance.executor;
     final rows = await db.query('products', where: 'barcode=?', whereArgs: [barcode], limit: 1);
     if (rows.isEmpty) return null;
     return Product.fromMap(rows.first);
@@ -76,8 +79,11 @@ class ProductRepository {
   /// Ab edit mein stock hamesha DB ki MAUJOODA value se nikalta hai (ladder badli ho to wahin se
   /// rescale) aur farq ka delta sync queue mein jata hai.
   Future<void> upsert(Product product, {bool isNew = false}) async {
-    final db = await AppDatabase.instance.database;
-    await db.transaction((txn) async {
+    await AppDatabase.instance.atomic((txn) async {
+      // Naye item ka barcode pehle se ho to purana item chupke se mit jata (REPLACE).
+      if (isNew && (await txn.query('products', columns: ['barcode'], where: 'barcode=?', whereArgs: [product.barcode], limit: 1)).isNotEmpty) {
+        throw StateError('Barcode "${product.barcode}" pehle se kisi item ka hai');
+      }
       var row = product.toMap();
       if (isNew && (product.salePrice > 0 || product.wholesalePrice > 0) && product.ratesAt == 0) {
         row['ratesAt'] = DateTime.now().millisecondsSinceEpoch;

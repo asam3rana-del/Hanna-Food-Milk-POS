@@ -175,7 +175,7 @@ class PurchaseRepository {
   /// same time (billNo is the primary key AND the cloud doc id — a clash made one purchase overwrite
   /// the other after sync). Old bills without a tag still count towards the sequence.
   Future<String> nextBillNo() async {
-    final db = await AppDatabase.instance.database;
+    final db = await AppDatabase.instance.executor;
     await DeviceTag.init();
     final tag = DeviceTag.current;
     final prefix = 'PUR-${DateFormat('MMMyy').format(DateTime.now())}-';
@@ -362,7 +362,6 @@ class PurchaseRepository {
     // Bill total poore rupee par round: .50+ upar, .50 se kam neeche (106.79 -> 107).
     final grandTotal = roundBillTotal(subtotal).clamp(0.0, double.infinity).toDouble();
 
-    final db = await AppDatabase.instance.database;
     final suppliers = await SupplierRepository.instance.listAll();
     final existingSupplier = suppliers.where((s) => s.name.toLowerCase() == supplierName.trim().toLowerCase()).firstOrNull;
     int? supplierId = existingSupplier?.id;
@@ -372,7 +371,7 @@ class PurchaseRepository {
     final invoiceNo = supplierInvoiceNo.trim();
     String? auditDetails;
 
-    await db.transaction((txn) async {
+    await AppDatabase.instance.atomic((txn) async {
       // ---- original (edit)
       Purchase? original;
       var originalItems = <PurchaseItem>[];
@@ -762,7 +761,10 @@ class PurchaseRepository {
     await SyncQueueHelper.enqueueLegacy(txn, entityType, entityId, operation, payload);
   }
 
-  Future<void> _logAudit(String action, String reference, String details) async {
+  Future<void> _logAudit(String action, String reference, String details) =>
+      AppDatabase.instance.afterCommit('audit:$action:$reference', () => _writeAudit(action, reference, details));
+
+  Future<void> _writeAudit(String action, String reference, String details) async {
     try {
       final db = await AppDatabase.instance.database;
       await db.insert('audit', {

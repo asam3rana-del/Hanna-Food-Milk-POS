@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'db_indexes.dart';
 import '../models/return_entry.dart';
 import '../services/demo_mode.dart';
 
@@ -23,7 +27,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'ah_developer_kiryana_store.db';
-  static const _dbVersion = 40;
+  static const _dbVersion = 41;
 
   Database? _db;
 
@@ -37,9 +41,53 @@ class AppDatabase {
   static String get databaseFileName => DemoMode.dbFileName(_dbName);
 
   Future<Database> get database async {
+    // [atomic] ke andar se seedha database mangna hamesha ke liye atak jata; is se behtar saaf ghalti (sab wapas).
+    if (_scope != null) throw StateError('atomic() ke andar AppDatabase.executor istemal karein');
     if (_db != null && _openFileName != databaseFileName) await close();
     _db ??= await _open();
     return _db!;
+  }
+
+  // ------------------------------------------------------------ ek hi transaction mein kai qadam
+
+  static const Symbol _txnKey = #hannaAtomic;
+  _TxnScope? get _scope {
+    final s = Zone.current[_txnKey] as _TxnScope?;
+    return s == null || s.done ? null : s;
+  }
+
+  /// [atomic] ke andar chalti transaction, warna aam database. (Andar se seedha [database] mangna mana hai.)
+  Future<DatabaseExecutor> get executor async => _scope?.txn ?? await database;
+
+  /// Saare qadam ya to poore, ya koi bhi nahi. Andar bulaye gaye [atomic] isi transaction mein shamil ho jate hain,
+  /// is liye wapsi + naya bill jaise do kaam ek saath mehfooz hote hain. Andar ki ghalti ko pakar kar dabana mana hai:
+  /// wo bahar tak jaye tab hi sab wapas hota hai.
+  Future<T> atomic<T>(Future<T> Function(Transaction txn) action) async {
+    final outer = _scope;
+    if (outer != null) return action(outer.txn);
+    final db = await database;
+    final later = <String, Future<void> Function()>{};
+    final result = await db.transaction((txn) async {
+      final scope = _TxnScope(txn, later);
+      try {
+        return await runZoned(() => action(txn), zoneValues: {_txnKey: scope});
+      } finally {
+        scope.done = true;
+      }
+    });
+    for (final f in later.values) {
+      try {
+        await f();
+      } catch (_) {} // data mehfooz ho chuka; list taaza na ho sakna ghalti nahi
+    }
+    return result;
+  }
+
+  /// List taaza karna / audit: transaction ke BAAD (ek [key] ek hi dafa). Transaction na ho to foran.
+  Future<void> afterCommit(String key, Future<void> Function() f) async {
+    final s = _scope;
+    if (s == null) return f();
+    s.later[key] = f;
   }
 
   /// Live DB file ka poora path (file abhi bani na ho tab bhi).
@@ -59,11 +107,36 @@ class AppDatabase {
     if (db != null && db.isOpen) await db.close();
   }
 
+  /// Naya version pehli dafa khule to purane data ki poori copy (`<db>.pre_upgrade`) — upgrade mein kuch ghalat ho to
+  /// asal wapas mil sake. Data kisi NAYE version ka ho (purani app dobara laga di) to saaf paigham, data ko haath nahi.
+  static Future<void> _beforeUpgrade(String path) async {
+    final file = File(path);
+    if (!await file.exists() || await file.length() == 0) return;
+    final raw = await openDatabase(path, singleInstance: false);
+    final int v;
+    try {
+      v = await raw.getVersion();
+      if (v > 0 && v < _dbVersion) await raw.rawQuery('PRAGMA wal_checkpoint(FULL)');
+    } finally {
+      await raw.close();
+    }
+    if (v > _dbVersion) {
+      throw StateError('Ye data app ke naye version ka hai. App ka naya version install karein — data mehfooz hai. '
+          '(This data belongs to a newer app version. Please update the app; your data is safe.)');
+    }
+    if (v <= 0 || v == _dbVersion) return;
+    try {
+      final tmp = await file.copy('$path.pre_upgrade_tmp');
+      await tmp.rename('$path.pre_upgrade');
+    } catch (_) {} // jagah kam ho to bhi app khule (upgrade khud ek transaction mein hai)
+  }
+
   Future<Database> _open() async {
     final dir = await getDatabasesPath();
     final name = databaseFileName;
     final path = join(dir, name);
     _openFileName = name;
+    await _beforeUpgrade(path);
     return openDatabase(
       path,
       version: _dbVersion,
@@ -366,6 +439,7 @@ class AppDatabase {
     batch.insert('categories', {'name': 'General'});
     batch.insert('units', {'name': 'pcs'});
 
+    dbIndexesSql.forEach(batch.execute);
     await batch.commit(noResult: true);
   }
 
@@ -601,6 +675,12 @@ class AppDatabase {
     if (oldVersion < 40) {
       // v40: Food Milk — counter menu, ghar ka doodh, gawala ki khareed (local only).
       for (final sql in foodMilkTablesSql) {
+        await db.execute(sql);
+      }
+    }
+    if (oldVersion < 41) {
+      // v41: raftaar ke index (db_indexes.dart).
+      for (final sql in dbIndexesSql) {
         await db.execute(sql);
       }
     }
@@ -923,4 +1003,11 @@ class AppDatabase {
       await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
     }
   }
+}
+
+class _TxnScope {
+  _TxnScope(this.txn, this.later);
+  final Transaction txn;
+  final Map<String, Future<void> Function()> later;
+  bool done = false;
 }

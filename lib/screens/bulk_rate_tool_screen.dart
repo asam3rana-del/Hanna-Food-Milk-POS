@@ -389,23 +389,29 @@ class _BulkRateToolScreenState extends State<BulkRateToolScreen> {
                   ], _rule, (v) => _rule = v),
                   const SizedBox(height: 8),
                   _field(_value, _rule == BulkRateRule.percentOff ? 'e.g. 2' : 'e.g. 40'),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(
-                        _shopkeeperMode
-                            ? Loc.t('Only products without shopkeeper rate', 'صرف جن کا دکاندار ریٹ سیٹ نہیں')
-                            : Loc.t('Only products without bulk rate', 'صرف جن کا بلک ریٹ سیٹ نہیں'),
-                        style: TextStyle(fontSize: 13, color: p.textDark)),
-                    value: _onlyUnset,
-                    onChanged: (v) => setState(() => _onlyUnset = v),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: Text(
+                          _shopkeeperMode
+                              ? Loc.t('Only products without shopkeeper rate', 'صرف جن کا دکاندار ریٹ سیٹ نہیں')
+                              : Loc.t('Only products without bulk rate', 'صرف جن کا بلک ریٹ سیٹ نہیں'),
+                          style: TextStyle(fontSize: 13, color: p.textDark)),
+                      value: _onlyUnset,
+                      onChanged: (v) => setState(() => _onlyUnset = v),
+                    ),
                   ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(Loc.t('Round to whole rupee', 'پورے روپے تک راؤنڈ'), style: TextStyle(fontSize: 13, color: p.textDark)),
-                    value: _roundToRupee,
-                    onChanged: (v) => setState(() => _roundToRupee = v),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: Text(Loc.t('Round to whole rupee', 'پورے روپے تک راؤنڈ'), style: TextStyle(fontSize: 13, color: p.textDark)),
+                      value: _roundToRupee,
+                      onChanged: (v) => setState(() => _roundToRupee = v),
+                    ),
                   ),
                 ],
                 _label(Loc.t('CATEGORY', 'کیٹیگری')),

@@ -17,7 +17,10 @@ class CategoryRepository {
   /// (Pehle sirf pehla subscriber list pata tha — screen dobara khulne par list khali reh jati thi.)
   Stream<List<models.Category>> watchAll() => watchWithInitial(_controller, listAll);
 
-  Future<void> _notify() async {
+  Future<void> _notify() => AppDatabase.instance.afterCommit('categories', _emit);
+
+  Future<void> _emit() async {
+    if (!_controller.hasListener) return;
     final rows = await listAll();
     if (!_controller.isClosed) _controller.add(rows);
   }
@@ -31,9 +34,8 @@ class CategoryRepository {
   }
 
   Future<void> insert(models.Category category) async {
-    final db = await AppDatabase.instance.database;
     // Kotlin: categoryDao().insert + SyncQueueHelper.enqueueCategory — dusre device par bhi dropdown mein aaye.
-    await db.transaction((txn) async {
+    await AppDatabase.instance.atomic((txn) async {
       await txn.insert('categories', category.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
       await SyncQueueHelper.enqueueCategory(txn, category.name);
     });
@@ -51,7 +53,10 @@ class UnitRepository {
   /// (Pehle sirf pehla subscriber list pata tha — screen dobara khulne par list khali reh jati thi.)
   Stream<List<models.UnitType>> watchAll() => watchWithInitial(_controller, listAll);
 
-  Future<void> _notify() async {
+  Future<void> _notify() => AppDatabase.instance.afterCommit('units', _emit);
+
+  Future<void> _emit() async {
+    if (!_controller.hasListener) return;
     final rows = await listAll();
     if (!_controller.isClosed) _controller.add(rows);
   }
@@ -65,9 +70,8 @@ class UnitRepository {
   }
 
   Future<void> insert(models.UnitType unit) async {
-    final db = await AppDatabase.instance.database;
     // Kotlin: unitDao().insert + SyncQueueHelper.enqueueUnit.
-    await db.transaction((txn) async {
+    await AppDatabase.instance.atomic((txn) async {
       await txn.insert('units', unit.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
       await SyncQueueHelper.enqueueUnit(txn, unit.name);
     });
