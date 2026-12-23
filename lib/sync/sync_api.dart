@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -28,7 +29,7 @@ import 'sync_types.dart';
 /// STATUS: HEADER + PUSH + PULL + APPLY (hissa 1 + 2, sab 20 collections) + branch cleanup
 /// (count/delete) — `SyncApi.kt` mukammal. Wiring `installSyncWiring()` (settings_sync.dart) se main() mein
 /// hoti hai: `SyncRepository.backend = SyncApi.instance`, `afterApply = mergeOwnDuplicateExpenses`.
-class SyncApi implements SyncBackend {
+class SyncApi implements SyncBackend, DeviceApproval {
   SyncApi._();
   static final SyncApi instance = SyncApi._();
 
@@ -58,11 +59,119 @@ class SyncApi implements SyncBackend {
     return FirebaseAuth.instanceFor(app: app).currentUser?.uid;
   }
 
+  /// Windows par native Firestore band (dekhein [firestoreFor]). Tests ke liye badla ja sakta hai.
+  static bool windowsFirestoreBlocked = Platform.isWindows;
+
+  // ---------------------------------------------------------------- NAYA DEVICE ([DeviceApproval])
+
+  Future<(FirebaseFirestore, String)> _fsUid() async {
+    final fs = await _fsOrThrow();
+    final uid = await currentUid();
+    if (uid == null) throw StateError(Loc.t('Not signed in to the cloud yet.', 'ابھی کلاؤڈ میں سائن اِن نہیں ہوا۔'));
+    return (fs, uid);
+  }
+
+  @override
+  Future<String?> myDeviceUid() async {
+    try {
+      return (await _fsUid()).$2;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<Map<String, Object?>?> myMembership() async {
+    final (fs, uid) = await _fsUid();
+    final d = await fs.collection(branchMemberCollection).doc(uid).get(const GetOptions(source: Source.server));
+    final m = d.data();
+    return m == null ? null : _plain(m);
+  }
+
+  @override
+  Future<void> requestJoin({required String branch, required String name, required String device}) async {
+    final (fs, uid) = await _fsUid();
+    await fs.collection(joinRequestCollection).doc(uid).set(
+        {'branchId': branch, 'name': name, 'device': device, 'at': DateTime.now().millisecondsSinceEpoch});
+  }
+
+  @override
+  Future<Map<String, Object?>?> myJoinRequest() async {
+    final (fs, uid) = await _fsUid();
+    final d = await fs.collection(joinRequestCollection).doc(uid).get(const GetOptions(source: Source.server));
+    final m = d.data();
+    return m == null ? null : _plain(m);
+  }
+
+  @override
+  Future<void> cancelJoinRequest() async {
+    final (fs, uid) = await _fsUid();
+    await fs.collection(joinRequestCollection).doc(uid).delete();
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> joinRequests() async {
+    final fs = await _fsOrThrow();
+    final q = await fs.collection(joinRequestCollection).get(const GetOptions(source: Source.server));
+    return [for (final d in q.docs) {..._plain(d.data()), 'id': d.id}];
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> members() async {
+    final fs = await _fsOrThrow();
+    final q = await fs.collection(branchMemberCollection).get(const GetOptions(source: Source.server));
+    return [for (final d in q.docs) {..._plain(d.data()), 'id': d.id}];
+  }
+
+  @override
+  Future<void> approveJoin({required String uid, required String branch, required String role, required String name}) async {
+    final (fs, me) = await _fsUid();
+    await fs.collection(branchMemberCollection).doc(uid).set({
+      'branchId': branch,
+      'role': role,
+      'name': name,
+      'approvedBy': me,
+      'approvedAt': DateTime.now().millisecondsSinceEpoch,
+    });
+    await fs.collection(joinRequestCollection).doc(uid).delete();
+  }
+
+  @override
+  Future<void> rejectJoin(String uid) async {
+    final fs = await _fsOrThrow();
+    await fs.collection(joinRequestCollection).doc(uid).delete();
+  }
+
+  @override
+  Future<void> removeMember(String uid) async {
+    final fs = await _fsOrThrow();
+    await fs.collection(branchMemberCollection).doc(uid).delete();
+  }
+
+  Future<FirebaseFirestore> _fsOrThrow() async {
+    final fs = await firestoreFor();
+    if (fs == null) throw StateError(connectIssue.isEmpty ? 'Cloud sync is not set up on this device.' : connectIssue);
+    return fs;
+  }
+
+  static Map<String, Object?> _plain(Map<String, dynamic> m) => {
+        for (final e in m.entries) e.key: e.value is Timestamp ? (e.value as Timestamp).millisecondsSinceEpoch : e.value,
+      };
+
   /// Kotlin `firestoreFor`: branch configure nahi / cloud project nahi / sign-in nahi ho saka => null
   /// (caller isay "sync nahi ho sakta" samjhe). Anonymous Auth: Firestore rules `request.auth != null`
   /// maangte hain — sirf API key wala koi bhi bahar wala data nahi chhoo sakta.
   Future<FirebaseFirestore?> firestoreFor() async {
     connectIssue = '';
+    // Windows: Firebase ka C++ (Firestore) SDK sync ke dauran app ko gira deta tha (0xe06d7363, KERNELBASE.dll) —
+    // dukaan par app khud band. PC par sync sync_api_rest.dart se hoti hai; yahan native Firestore ko chhoona hi band.
+    if (windowsFirestoreBlocked) {
+      connectIssue = Loc.t(
+        'This works through the PC sync (REST) on Windows.',
+        'کمپیوٹر (Windows) پر یہ کام PC سنک (REST) سے ہوتا ہے۔',
+      );
+      return null;
+    }
     // Branch ke baghair kabhi cloud request nahi (galat/khali tenant mein likhne se bachao).
     if (!BranchConfigStore.isConfigured()) {
       connectIssue = Loc.t(
@@ -421,7 +530,10 @@ class SyncApi implements SyncBackend {
       final uid = app == null ? null : FirebaseAuth.instanceFor(app: app).currentUser?.uid;
       if (uid == null) return false;
       final snap = await fs.collection('branch_members').doc(uid).get(const GetOptions(source: Source.server));
-      final isCashier = snap.data()?['role'] == 'cashier';
+      // Rules (firestore.device-roles.rules) jaisa: role na ho = admin; saaf admin / manager = poora; baaqi sab = cashier.
+      final role = snap.data()?['role'];
+      final r = role == null ? 'admin' : role.toString().toLowerCase().trim();
+      final isCashier = r != 'admin' && r != 'manager';
       _cashierCache = isCashier;
       _cashierCacheAt = now;
       return isCashier;

@@ -1,7 +1,7 @@
 name: ah_developer_kiryana_store
 description: "Hanna Food Milk POS — food point aur milk shop ka point of sale (Android + Windows) by Hanna Solutions."
 publish_to: 'none'
-version: 1.0.1+1
+version: 1.1.0+1
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -17,6 +17,7 @@ dependencies:
   path_provider: ^2.1.3
   # Windows (desktop): sqflite wahan nahi chalta — FFI wala SQLite + sqlite3.dll bundle.
   sqflite_common_ffi: ^2.3.3
+  ffi: ^2.1.3                      # PC window ki jagah yaad (lib/utils/desktop_window.dart)
   sqlite3_flutter_libs: ^0.5.24
 
   # Cloud sync (mirrors SyncApi.kt / SyncRepository.kt — Firestore backend)

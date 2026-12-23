@@ -56,6 +56,16 @@ test('manager and admin devices: full access in their branch, never another bran
   }
 });
 
+test('manager device cannot change staff logins / roles; admin device can', async () => {
+  const m = as('u-mgr');
+  await assertFails(updateDoc(doc(m, 'users/x'), { role: 'admin' }));
+  await assertFails(setDoc(doc(m, 'users/new'), { branchId: 'b1', role: 'admin' }));
+  await assertFails(deleteDoc(doc(m, 'users/x')));
+  const a = as('u-admin');
+  await assertSucceeds(updateDoc(doc(a, 'users/x'), { role: 'manager' }));
+  await assertSucceeds(setDoc(doc(a, 'users/new'), { branchId: 'b1', role: 'cashier' }));
+});
+
 test('cashier reads the till collections (doc and pull query) but not the rest', async () => {
   const db = as('u-cash');
   for (const c of TILL) {

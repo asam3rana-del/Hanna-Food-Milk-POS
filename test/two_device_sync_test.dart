@@ -10,6 +10,7 @@ import 'package:ah_developer_kiryana_store/sync/sync_apply.dart';
 import 'package:ah_developer_kiryana_store/sync/sync_pull_plan.dart';
 import 'package:ah_developer_kiryana_store/sync/sync_push_plan.dart';
 import 'package:ah_developer_kiryana_store/sync/sync_queue_dao.dart';
+import 'package:ah_developer_kiryana_store/sync/clock_check.dart';
 import 'package:ah_developer_kiryana_store/sync/sync_repository.dart';
 import 'package:ah_developer_kiryana_store/sync/sync_types.dart';
 
@@ -267,6 +268,10 @@ Future<double> _stock(Phone p) async =>
 Future<int> _pendingCount(Phone p) async => (await SyncQueueDao(p.db).pending()).length;
 
 void main() {
+  setUp(() {
+    ClockCheck.serverNow = () async => null; // network nahi (ghadi check band)
+    ClockCheck.resetForTest();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
 

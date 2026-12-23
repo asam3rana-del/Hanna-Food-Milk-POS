@@ -5,6 +5,7 @@ import '../services/demo_mode.dart';
 import '../services/session.dart';
 import '../sync/branch_config_store.dart';
 import '../sync/cloud_config_store.dart';
+import '../sync/device_approval_screen.dart';
 import '../sync/settings_sync.dart';
 import '../sync/sync_worker.dart';
 import '../utils/loc.dart';
@@ -661,6 +662,28 @@ class _CloudSyncSetupDialogState extends State<CloudSyncSetupDialog> {
         ));
         return;
       }
+      // Chalti branch ka code badalna (data pehle sync ho chuka): cloud ka purana data purane code par hai, rules
+      // us ka code badalne nahi deti => "permission denied" aur doosri devices ka data bhi nahi aata. Saaf warning.
+      if (BranchConfigStore.isConfigured() && oldBranch.isNotEmpty && oldBranch != branch && !projectChanged) {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(Loc.t('Change Branch Code?', 'برانچ کوڈ بدلیں؟')),
+            content: Text(Loc.t(
+                "This device is in branch '$oldBranch'. Changing to '$branch' makes it a DIFFERENT branch: its old data in the cloud stays under '$oldBranch', "
+                    'sync will be refused until branch_members in Firebase says \'$branch\', and the other devices of \'$oldBranch\' will not sync with it.\n\n'
+                    'To only rename the shop, change Shop name in Settings instead.',
+                "یہ ڈیوائس برانچ '$oldBranch' میں ہے۔ '$branch' کرنے سے یہ الگ برانچ بن جائے گی: کلاؤڈ میں پرانا ڈیٹا '$oldBranch' پر ہی رہے گا، "
+                    "Firebase کے branch_members میں '$branch' لکھے بغیر سنک رد ہوگا، اور '$oldBranch' کی باقی ڈیوائسز سے سنک نہیں ہوگا۔\n\n"
+                    'صرف دکان کا نام بدلنا ہو تو Settings میں Shop name بدلیں۔')),
+            actions: [
+              FilledButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Loc.t('Keep old code', 'پرانا کوڈ رکھیں'))),
+              TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(Loc.t('Change anyway', 'پھر بھی بدلیں'))),
+            ],
+          ),
+        );
+        if (ok != true || !mounted) return;
+      }
       await SettingsSync.saveCloudSetup(
           projectId: projectId, apiKey: apiKey, appId: appId, storageBucket: bucket, branchId: branch);
       if (!mounted) return;
@@ -782,6 +805,8 @@ class _CloudSyncSetupDialogState extends State<CloudSyncSetupDialog> {
                         child: Text(Loc.t('Copy', 'کاپی کریں')),
                       ),
                   ]),
+                  // Naya device: app ke andar maalik se ijazat (Firebase Console ki zaroorat nahi).
+                  if (_hasExisting && BranchConfigStore.isConfigured()) const JoinRequestCard(),
                 ]),
               ),
       ),

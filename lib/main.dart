@@ -27,6 +27,7 @@ import 'sync/sync_keepalive.dart';
 import 'sync/sync_worker.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_manager.dart';
+import 'utils/desktop_window.dart';
 import 'utils/loc.dart';
 
 void main() async {
@@ -80,6 +81,7 @@ void main() async {
     unawaited(DueAlertService.checkAndNotify());
     unawaited(OffsiteBackup.checkAndNotify());
   } catch (_) {}
+  DesktopWindow.init(); // PC: window ki jagah / size yaad (Windows par hi)
   runApp(const AhDeveloperApp());
   unawaited(DueAlertService.handleLaunch());
 }

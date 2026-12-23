@@ -6,6 +6,7 @@ import 'package:ah_developer_kiryana_store/sync/branch_config_store.dart';
 import 'package:ah_developer_kiryana_store/sync/settings_sync.dart';
 import 'package:ah_developer_kiryana_store/sync/sync_api.dart';
 import 'package:ah_developer_kiryana_store/sync/sync_queue_helper.dart';
+import 'package:ah_developer_kiryana_store/sync/clock_check.dart';
 import 'package:ah_developer_kiryana_store/sync/sync_repository.dart';
 import 'package:ah_developer_kiryana_store/sync/sync_worker.dart';
 
@@ -42,6 +43,10 @@ Future<void> _audit(Database db, String action, String ref, int at, {String deta
     });
 
 void main() {
+  setUp(() {
+    ClockCheck.serverNow = () async => null; // network nahi (ghadi check band)
+    ClockCheck.resetForTest();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
 

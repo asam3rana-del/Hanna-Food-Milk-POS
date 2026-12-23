@@ -5,7 +5,8 @@ Cloud Functions ke liye Firebase **Blaze** plan (card) chahiye. Ye raasta sirf *
 ## Idea
 Har device ka `branch_members/{uid}` document pehle se hai (branch ke liye). Us mein ek **optional `role`** field (`admin`, `manager`, `cashier`) Firebase Console se likhein. `firebase/firestore.device-roles.rules` us role ko server par force karta hai.
 
-- `role` **na ho** (ya `admin` / `manager`) = bilkul aaj jaisa, poori access. Isliye rollout mein koi purana device nahi tootta.
+- `role = manager`: sab kuch, siwaye staff ke login / role / access (`users`) badalne ke — wo sirf admin device.
+- `role` **na ho** (ya `admin`) = bilkul aaj jaisa, poori access. Isliye rollout mein koi purana device nahi tootta.
 - `role = cashier`:
   - sirf till ki collections **padh** sakta hai (customers, products, sales, payments, expenses, cash, units, categories, returns, stock movements, settings, shell, due follow-ups). `users` (password hashes), suppliers, purchases, payroll, rent, utility bills, zakat **nahi**.
   - sale / payment / expense / cash / return / stock movement / customer / cash register / follow-up **bana aur badal** sakta hai.
@@ -31,3 +32,14 @@ Har device ka `branch_members/{uid}` document pehle se hai (branch ke liye). Us 
 - Naye cashier device par `users` pull nahi hote (denied), is liye pehle ek baar admin / manager wahan login karein.
 - Agar chahein ke role na likha ho to bhi cashier samjha jaye (zyada strict), `myRole()` mein `'admin'` ko `'cashier'` karein (phir malik ke devices par `role = admin` likhna zaroori).
 - Staff login (password se cloud sign-in) wala raasta, jo Cloud Functions chahta hai, ab bhi alag option hai; jab card ho tab.
+
+## Maalik ka device aur "Staff Phones" (app ke andar manzoori)
+1. **Pehla (maalik ka) device, ek dafa Console se:** `branch_members/{Device ID}` mein `branchId` = branch code, `role` = `admin` aur `owner` = **true (boolean)**.
+2. Naye rules publish karein (`firestore.rules` ya behtar `firestore.device-roles.rules`). Pehle purane rules ki copy rakhein.
+3. **Naya phone / PC:** Settings › Cloud Sync Setup › wahi project + Branch Code › Save › dobara kholein › "Ask owner for access".
+4. **Maalik:** Settings › Users › **STAFF PHONES / PC** › manzoor (cashier / manager / admin) ya radd. Wahin se staff ka device hata bhi sakte hain.
+Role badalna ho to device hata kar dobara manzoor karein. Firebase Authentication mein **Anonymous** sign-in ON hona chahiye.
+
+## Windows PC
+PC par sync Google ke REST API se hoti hai (Firebase ka C++ SDK sync ke dauran app band kar deta tha). Is se PC ki **Device ID nayi** ban jati hai: pehle se jure hue PC ko ek dafa dobara manzoor karna parega.
+Device ki ghari 1 ghante se zyada ghalat ho to sync ruk jati hai aur wajah likhi aati hai.

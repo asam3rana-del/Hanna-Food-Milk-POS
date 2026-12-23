@@ -1,9 +1,12 @@
+import 'dart:io' show Platform;
+
 import '../utils/loc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../db/app_database.dart';
 import '../services/demo_mode.dart';
+import 'clock_check.dart';
 import 'cloud_config_store.dart';
 import 'sync_queue_dao.dart';
 import 'sync_types.dart';
@@ -21,6 +24,9 @@ class SyncRepository {
   /// Push ki had per cycle (Kotlin `pending(limit = 200)`).
   static const int pushBatchLimit = 200;
 
+  /// Shuru ki itni entries rules ne rad kar dein to baqi queue is dafa nahi bheji jati.
+  static const int maxDenied = 3;
+
   /// Synced rows itne purani hon to hata di jati hain (7 din).
   static const int pruneAfterMs = 7 * 24 * 60 * 60 * 1000;
 
@@ -29,7 +35,7 @@ class SyncRepository {
 
   /// "Cloud set up hai?" — default: custom config ya build ka default Firebase app. Tests badalte hain.
   static Future<bool> Function() isCloudReady =
-      () async => (await CloudConfigStore.firebaseApp()) != null;
+      CloudConfigStore.cloudReady;
 
   /// Pull ke baad ka safai kaam (Kotlin `SyncQueueHelper.mergeOwnDuplicateExpenses(db)`); SyncQueueHelper
   /// port hone par yahan jurega. Kabhi sync nahi rokta — throw bhi kare to nazar-andaz.
@@ -105,11 +111,18 @@ class SyncRepository {
           pushedCount: 0, failedCount: 0, pulledOk: false, error: 'Sync backend not initialised');
     }
 
+    // Ghadi bahut ghalat => na push na pull (ghalat waqt wale records doosre devices ka hisaab bigaad dete).
+    final clock = await ClockCheck.problem();
+    if (clock != null) {
+      return SyncResult(pushedCount: 0, failedCount: 0, pulledOk: false, error: clock);
+    }
+
     final db = await openDb();
     final queue = SyncQueueDao(db);
 
     var pushed = 0;
     var failed = 0;
+    final denied = <int>[]; // rules ne rad kin
     String? pushBlocked; // server ne push rad kiya (permission denied) — retryCount nahi barhta
 
     // ---- 1. PUSH ----
@@ -126,10 +139,13 @@ class SyncRepository {
       } catch (e) {
         ok = false; // ek entry ka crash poori sync na roke
         if (e is SyncPermissionDeniedException || api.isPermissionDenied(e)) {
-          // Security rules ka masla poori queue ka hai: retryCount na barhao (warna rules theek hone se
-          // pehle sab entries 10 baar fail ho kar stuck ho jati hain), baqi bhi abhi na bhejo.
-          pushBlocked = e is SyncPermissionDeniedException ? e.message : api.permissionDeniedMessage();
-          break;
+          // Ya to rules hi ghalat hain (sab rad), ya sirf ye entry is device ko mana hai (misal cashier device se
+          // rate / setting badalna). Ek mana entry baqi sales ko cloud par jane se na roke: aage barho. Lagatar
+          // [maxDenied] rad hon aur kuch bhi na gaya ho to rules ka masla hai: ruk jao, retryCount kisi ka na barhe.
+          pushBlocked ??= e is SyncPermissionDeniedException ? e.message : api.permissionDeniedMessage();
+          denied.add(entry.id!);
+          if (pushed == 0 && denied.length >= maxDenied) break;
+          continue;
         }
         offline = isNetworkError(e);
         // FIX: asli wajah PEHLE nikalo — pehle neeche wali line `error` ki default 'push failed' dikhati thi.
@@ -154,6 +170,14 @@ class SyncRepository {
       }
     }
 
+    // Baqi entries chali gayin => rules theek hain, sirf ye mana thin: Sync History mein wajah ke saath dikhein.
+    if (pushed > 0) {
+      for (final id in denied) {
+        await queue.markFailed(id, pushBlocked ?? 'permission denied');
+        failed++;
+      }
+    }
+
     // ---- 2. PULL ----
     final p = await SharedPreferences.getInstance();
     final since = p.getInt(prefsLastSync) ?? 0;
@@ -161,7 +185,7 @@ class SyncRepository {
     final pullStartedAt = nowMs();
     final PullResult changes;
     try {
-      changes = await api.pull(since).timeout(const Duration(seconds: 90));
+      changes = await api.pull(since).timeout(Duration(seconds: Platform.isWindows ? 240 : 90));
     } on BranchNotConfiguredException catch (e) {
       return SyncResult(
           pushedCount: pushed, failedCount: failed, pulledOk: false, error: pushBlocked ?? e.message);

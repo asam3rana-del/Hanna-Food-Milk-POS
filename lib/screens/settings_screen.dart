@@ -13,6 +13,7 @@ import '../services/printer_service.dart';
 import '../services/usb_printer.dart';
 import '../utils/escpos.dart';
 import '../services/session.dart';
+import '../sync/device_approval_screen.dart';
 import '../theme/theme_manager.dart';
 import '../utils/due_days.dart';
 import '../utils/loc.dart';
@@ -695,6 +696,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             OutlinedButton(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const UserManagementScreen())),
               child: Text(Loc.t('MANAGE USERS', 'یوزرز مینیج کریں')),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DeviceApprovalScreen())),
+              icon: const Icon(Icons.phonelink_setup_outlined),
+              label: Text(Loc.t('STAFF PHONES / PC (approve)', 'اسٹاف کے فون / کمپیوٹر (منظوری)')),
             ),
           ]),
         // License + About: Fitness jaisa premium patti (status rang, device ID, logo).
