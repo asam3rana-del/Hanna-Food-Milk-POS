@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:ah_developer_kiryana_store/db/app_database.dart';
+import 'package:ah_developer_kiryana_store/db/db_indexes.dart';
 
 /// Database migration tests, part 2 (improvement plan, P0 #4): start versions BELOW v20.
 ///
@@ -105,6 +106,11 @@ void main() {
 
   Future<void> rewindTo(String path, int version) async {
     final raw = await databaseFactory.openDatabase(path); // foreign_keys OFF by default
+    if (version < AppDatabase.schemaVersion) {
+      for (final sql in dbIndexesSql) {
+        await raw.execute('DROP INDEX IF EXISTS ${sql.split(' ')[5]}'); // aakhri version ke index
+      }
+    }
     // newest first, so column drops on a table happen before that table itself is dropped
     for (final s in steps.where((s) => s.version > version)) {
       for (final e in s.columns.entries) {
