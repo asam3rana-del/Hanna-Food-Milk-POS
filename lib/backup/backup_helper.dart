@@ -12,7 +12,10 @@ import 'package:sqflite/sqflite.dart';
 import '../db/app_database.dart';
 import '../services/demo_mode.dart';
 import '../sync/device_tag.dart';
+import '../sync/sync_queue_dao.dart';
 import '../sync/sync_repository.dart';
+import '../sync/sync_restore.dart';
+import '../sync/sync_worker.dart';
 import 'backup_crypto.dart';
 import 'offsite_backup.dart';
 import 'downloads_copy.dart';
@@ -293,6 +296,33 @@ class BackupHelper {
     }
   }
 
+  /// Restore chalti sync ka itna intezar karta hai.
+  static Duration syncWait = const Duration(seconds: 90);
+
+  /// Restore se pehle: is phone ka bacha hua data cloud par bhejo. Wapas: kitni entries phir bhi baqi hain (restore se is
+  /// phone se hat jayengi). Cloud sync laga hi na ho to 0.
+  static Future<int> sendUnsentBeforeRestore() async {
+    try {
+      if (DemoMode.enabled || !await SyncRepository.isCloudReady()) return 0;
+      final dao = SyncQueueDao(await AppDatabase.instance.database);
+      if (await dao.pendingCount() == 0) return 0;
+      // Ek sync mein 200 entries jati hain; zyada ho to kuch dafa aur.
+      for (var i = 0, left = await dao.pendingCount(); i < 5 && left > 0; i++) {
+        final r = await SyncWorker.instance.syncNowOnce().timeout(syncWait);
+        final now = await dao.pendingCount();
+        if (!r.success || now >= left) break;
+        left = now;
+      }
+      return await dao.pendingCount();
+    } catch (_) {
+      try {
+        return await SyncQueueDao(await AppDatabase.instance.database).pendingCount();
+      } catch (_) {
+        return 0; // DB hi nahi khulta (kharab): restore hi ilaaj hai, na roko
+      }
+    }
+  }
+
   static Future<bool> _restoreGuarded(File backupFile, String? pass) async {
     // Asal dukaan ka backup demo file mein (ya ulta) restore na ho.
     if (DemoMode.enabled) {
@@ -306,6 +336,13 @@ class BackupHelper {
     _busy = true;
     Directory? zipTemp;
     try {
+      // Chalti sync khatam hone do aur nayi shuru na hone do: warna wo purane DB ka kaam naye DB ke checkpoint par likh deti.
+      SyncRepository.paused = true;
+      final idle = await SyncRepository.waitIdle().then((_) => true).timeout(syncWait, onTimeout: () => false);
+      if (!idle) {
+        lastError = 'Sync abhi chal rahi hai. Ek minute baad dobara koshish karein.';
+        return false;
+      }
       var source = backupFile;
       // Kotlin jaisa "IMPORT BACKUP FILE": .zip bhi chalta hai — andar ki backup file nikal kar wahi restore flow.
       if (await _isZip(backupFile)) {
@@ -323,6 +360,7 @@ class BackupHelper {
       return false;
     } finally {
       _busy = false;
+      SyncRepository.paused = false;
       if (zipTemp != null) {
         try {
           await zipTemp.delete(recursive: true);
@@ -482,6 +520,7 @@ class BackupHelper {
   /// dobara pull hona chahiye (apply idempotent hai; pending edits ki guards wahi). Fail par nazar-andaz.
   static Future<void> _resetSyncCheckpoint() async {
     try {
+      await SyncRestore.mark(DateTime.now().millisecondsSinceEpoch); // agli sync pehle milaan karegi
       await SyncRepository.resetSyncCheckpoint(0);
     } catch (_) {}
   }

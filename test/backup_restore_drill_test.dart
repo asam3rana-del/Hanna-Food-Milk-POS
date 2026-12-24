@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,6 +10,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:ah_developer_kiryana_store/backup/backup_helper.dart';
 import 'package:ah_developer_kiryana_store/backup/backup_password_store.dart';
 import 'package:ah_developer_kiryana_store/db/app_database.dart';
+import 'package:ah_developer_kiryana_store/sync/sync_repository.dart';
+import 'package:ah_developer_kiryana_store/sync/sync_restore.dart';
+import 'package:ah_developer_kiryana_store/sync/sync_types.dart';
 
 /// Backup / restore drill (improvement plan, P1 #7). NOT YET RUN - lives outside test/ so a failure cannot
 /// block release builds.
@@ -212,6 +216,74 @@ void main() {
     final ok = await BackupHelper.restore(junk);
     expect(ok, isFalse);
     expect(await snapshot(), equals(before));
+  });
+
+  test('restore + sync: chalti sync ka intezar, nishan lagta hai, sync phir khulti hai; ghalat password par nishan nahi', () async {
+    await seed();
+    final backup = await makeBackupCopy();
+    final password = await BackupPasswordStore.peek();
+    expect(await BackupHelper.restore(backup, pass: 'ghalat'), isFalse);
+    expect(await SyncRestore.restoredAt(), isNull);
+    expect(SyncRepository.paused, isFalse);
+
+    // Atki hui sync: restore data ko haath nahi lagata.
+    final stuck = Completer<bool>();
+    SyncRepository.isCloudReady = () => stuck.future;
+    addTearDown(() => SyncRepository.isCloudReady = () async => false);
+    final running = SyncRepository.syncNow();
+    BackupHelper.syncWait = const Duration(milliseconds: 50);
+    final before = await snapshot();
+    expect(await BackupHelper.restore(backup, pass: password), isFalse);
+    expect(await snapshot(), equals(before));
+    expect(SyncRepository.paused, isFalse);
+
+    // Sync khatam hote hi restore chalta hai.
+    BackupHelper.syncWait = const Duration(seconds: 20);
+    final done = BackupHelper.restore(backup, pass: password);
+    stuck.complete(false);
+    await running;
+    expect(await done, isTrue, reason: BackupHelper.lastError);
+    expect(await SyncRestore.restoredAt(), isNotNull);
+    expect(await SyncRepository.lastSyncTime(), 0);
+    expect(SyncRepository.paused, isFalse);
+  });
+
+  test('sirf backup mein mojood har qism ka record asli database se queue hota hai (dohra nahi)', () async {
+    final db = await AppDatabase.instance.database;
+    const tables = {
+      'customers': 'serverId', 'suppliers': 'serverId', 'products': 'barcode', 'sales': 'invoice', 'purchases': 'billNo',
+      'payments': 'serverId', 'expenses': 'serverId', 'cash_transactions': 'serverId', 'returns': 'serverId', 'stock_movements': 'serverId',
+    };
+    await db.execute('PRAGMA foreign_keys = OFF');
+    for (final e in tables.entries) {
+      await db.delete(e.key);
+      for (final k in ['ek', 'do']) {
+        final row = <String, Object?>{};
+        for (final c in await db.rawQuery('PRAGMA table_info(${e.key})')) {
+          if (c['name'] == e.value) {
+            row[e.value] = k;
+          } else if (c['notnull'] == 1 && c['dflt_value'] == null && c['pk'] == 0) {
+            row['${c['name']}'] = '${c['type']}'.contains('TEXT') ? '$k ${c['name']}' : 1;
+          }
+        }
+        await db.insert(e.key, row);
+      }
+    }
+    await db.update('products', {'stock': 4.0});
+    await db.update('customers', {'balance': 50.0});
+    await db.delete('sync_queue');
+    List<SyncDoc> one(String f) => [{f: 'ek', 'updatedAt': 1}];
+    final cloud = PullResult(
+      customers: one('serverId'), suppliers: one('serverId'), products: one('barcode'), sales: one('invoice'), purchases: one('billNo'),
+      payments: one('serverId'), expenses: one('serverId'), cashTransactions: one('serverId'), returns: one('serverId'),
+      stockMovements: one('serverId'), serverTime: 1,
+    );
+    expect(await SyncRestore.queueMissing(db, cloud), 10);
+    final q = await db.query('sync_queue');
+    expect({for (final r in q) r['entityId']}, {'do', 'sale:do', 'purchase:do'});
+    expect(q.where((r) => r['operation'] == 'increment_stock').length, 1);
+    expect(q.where((r) => r['operation'] == 'increment_balance').length, 1);
+    expect(await SyncRestore.queueMissing(db, cloud), 0); // dobara: pehle se queue mein
   });
 }
 

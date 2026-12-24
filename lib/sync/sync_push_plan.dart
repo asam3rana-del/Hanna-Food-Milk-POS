@@ -62,6 +62,10 @@ Map<String, Object?> decodePayload(String json) {
 /// Har increment entry ka yaktaa id: "<deviceTag>-<queueId>-<createdAt>" (retry par dobara na lage).
 String buildOpId(String deviceTag, int? entryId, int createdAt) => '$deviceTag-$entryId-$createdAt';
 
+/// Ye entry cloud ke `appliedOps` mein hai? Device tag nahi dekha jata: backup naye phone par restore ho to wahi entry
+/// (wahi queue id + wahi banne ka ms) naye tag se jati thi aur stock / udhaar doosri dafa lag jata tha.
+bool hasAppliedOp(Iterable<String> applied, int? entryId, int createdAt) => applied.any((k) => k.endsWith('-$entryId-$createdAt'));
+
 /// Kotlin FIX (upsert/create_if_absent): payload par HAMESHA maujooda branch code aur `updatedAt`
 /// (payload ka, warna `nowMs`) — purani/ghalat branch wali stuck entries khud theek ho jati hain.
 class StampedPayload {
@@ -183,7 +187,8 @@ IncrementPlan planIncrement({
   final field = incrementFieldFor(operation);
   final rawApplied = data?['appliedOps'];
   final applied = rawApplied is Map ? Map<String, Object?>.from(rawApplied) : <String, Object?>{};
-  if (applied.containsKey(opId)) {
+  final own = opId.contains('-') ? opId.substring(opId.indexOf('-')) : null; // "-<id>-<ms>"
+  if (applied.containsKey(opId) || (own != null && applied.keys.any((k) => k.endsWith(own)))) {
     return IncrementPlan(
         skip: true, incrementField: field, delta: delta, otherFields: const {}, mergeFields: const []);
   }

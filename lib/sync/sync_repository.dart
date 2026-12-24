@@ -9,6 +9,7 @@ import '../services/demo_mode.dart';
 import 'clock_check.dart';
 import 'cloud_config_store.dart';
 import 'sync_queue_dao.dart';
+import 'sync_restore.dart';
 import 'sync_types.dart';
 
 /// Kotlin `SyncRepository.kt` — SyncApi (Firestore) ko local DB se jorta hai.
@@ -61,10 +62,21 @@ class SyncRepository {
 
   static Future<SyncResult>? _running;
 
+  /// Restore ke dauran true: koi nayi sync shuru nahi hoti (adhi sync purane DB par, adhi naye par na chale).
+  static bool paused = false;
+
   /// FIX (do sync ek saath): SyncWorker 5 minute baad intezar chhor deta hai magar Dart mein chalti sync
   /// rukti nahi — agli sync usi waqt doosri copy chala deti thi (wahi queue rows do baar push, do transactions
   /// ek saath apply, checkpoint ki race). Ab pichli abhi chal rahi ho to nayi foran laut aati hai.
   static Future<SyncResult> syncNow() {
+    if (paused) {
+      return Future.value(SyncResult(
+        pushedCount: 0,
+        failedCount: 0,
+        pulledOk: false,
+        error: Loc.t('Backup is being restored. Sync will run after it.', 'بیک اپ بحال ہو رہا ہے۔ سنک اس کے بعد چلے گا۔'),
+      ));
+    }
     final running = _running;
     if (running != null) {
       return Future.value(const SyncResult(
@@ -124,6 +136,23 @@ class SyncRepository {
     var failed = 0;
     final denied = <int>[]; // rules ne rad kin
     String? pushBlocked; // server ne push rad kiya (permission denied) — retryCount nahi barhta
+
+    // ---- 0. RESTORE KE BAAD ---- pehle cloud ka poora data, us se backup ki purani queue ka milaan, phir push.
+    final restoredAt = await SyncRestore.restoredAt();
+    if (restoredAt != null) {
+      final startedAt = nowMs();
+      final PullResult all;
+      try {
+        all = await api.pull(0).timeout(Duration(seconds: Platform.isWindows ? 240 : 180));
+      } catch (e) {
+        return SyncResult(pushedCount: 0, failedCount: 0, pulledOk: false, error: _pullError(api, e));
+      }
+      await SyncRestore.settleQueue(db, all, restoredAt: restoredAt, nowMs: startedAt);
+      await api.applyServerChanges(db, all);
+      await SyncRestore.queueMissing(db, all);
+      await resetSyncCheckpoint(all.serverTime < startedAt ? all.serverTime : startedAt);
+      await SyncRestore.clear(); // sab kamyab: ab mamooli sync
+    }
 
     // ---- 1. PUSH ----
     // Pehle quota ki wajah se stuck hui entries wapas pending (quota reset ho chuka ho sakta hai).
@@ -190,14 +219,7 @@ class SyncRepository {
       return SyncResult(
           pushedCount: pushed, failedCount: failed, pulledOk: false, error: pushBlocked ?? e.message);
     } catch (e) {
-      final msg = api.isPermissionDenied(e)
-          ? api.permissionDeniedMessage()
-          : isNetworkError(e)
-              ? Loc.t(
-                  'Cloud is not reachable right now (no/slow internet or Firebase temporarily down). Your data is safe on this device and will sync automatically — try Sync again in a minute. If it keeps happening: try mobile data instead of Wi-Fi, and check Firebase status.',
-                  'کلاؤڈ ابھی دستیاب نہیں (انٹرنیٹ نہیں/سست یا Firebase عارضی بند)۔ آپ کا ڈیٹا اس ڈیوائس پر محفوظ ہے اور خود سنک ہو جائے گا — ایک منٹ بعد دوبارہ Sync کریں۔ بار بار ہو تو Wi-Fi کی جگہ موبائل ڈیٹا آزمائیں۔',
-                )
-              : _messageOf(e);
+      final msg = _pullError(api, e);
       return SyncResult(pushedCount: pushed, failedCount: failed, pulledOk: false, error: msg);
     }
 
@@ -246,6 +268,18 @@ class SyncRepository {
           changes.utilityBillPayments.length +
           changes.dueFollowups.length,
     );
+  }
+
+  static String _pullError(SyncBackend api, Object e) {
+    if (e is BranchNotConfiguredException) return e.message;
+    return api.isPermissionDenied(e)
+        ? api.permissionDeniedMessage()
+        : isNetworkError(e)
+            ? Loc.t(
+                'Cloud is not reachable right now (no/slow internet or Firebase temporarily down). Your data is safe on this device and will sync automatically — try Sync again in a minute. If it keeps happening: try mobile data instead of Wi-Fi, and check Firebase status.',
+                'کلاؤڈ ابھی دستیاب نہیں (انٹرنیٹ نہیں/سست یا Firebase عارضی بند)۔ آپ کا ڈیٹا اس ڈیوائس پر محفوظ ہے اور خود سنک ہو جائے گا — ایک منٹ بعد دوبارہ Sync کریں۔ بار بار ہو تو Wi-Fi کی جگہ موبائل ڈیٹا آزمائیں۔',
+              )
+            : _messageOf(e);
   }
 
   static String _messageOf(Object e) {

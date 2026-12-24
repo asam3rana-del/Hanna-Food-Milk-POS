@@ -326,6 +326,31 @@ class _BackupBodyState extends State<_BackupBody> {
     }
 
     setState(() => _busy = true);
+    final unsent = await BackupHelper.sendUnsentBeforeRestore();
+    if (!mounted) return;
+    if (unsent > 0) {
+      setState(() => _busy = false);
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(Loc.t('Some data is not in the cloud yet', 'کچھ ڈیٹا ابھی کلاؤڈ پر نہیں گیا')),
+          content: Text(Loc.t(
+            '$unsent entries of this device could not be sent (check internet). If you restore now they are removed from this device and other devices never get them. They stay only in the safety backup.',
+            'اس ڈیوائس کی $unsent انٹریاں نہیں بھیجی جا سکیں (انٹرنیٹ چیک کریں)۔ ابھی بحال کیا تو یہ اس ڈیوائس سے ہٹ جائیں گی اور دوسری ڈیوائسز کو کبھی نہیں ملیں گی۔ صرف حفاظتی بیک اپ میں رہیں گی۔',
+          )),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: TextButton.styleFrom(foregroundColor: _p.red),
+              child: Text(Loc.t('Restore anyway', 'پھر بھی بحال کریں')),
+            ),
+            FilledButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Loc.t('Stop', 'رک جائیں'))),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+      setState(() => _busy = true);
+    }
     final done = fromPicker
         ? await BackupHelper.restoreFromPath(file.path, pass: pass)
         : await BackupHelper.restore(file, pass: pass);
