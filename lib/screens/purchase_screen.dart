@@ -701,6 +701,10 @@ class _PurchaseScreenState extends State<PurchaseScreen> with WidgetsBindingObse
         if (n.isNotEmpty && !categoryNames.any((e) => e.toLowerCase() == n.toLowerCase())) categoryNames.add(n);
       }
     } catch (_) {}
+    // Tayyar qismen bhi (sirf apni banai hui nahi).
+    for (final c in const ['Milk & Dairy', 'Meat & Chicken', 'Vegetables', 'Fruit', 'Grocery', 'Spices', 'Oil & Ghee', 'Flour & Rice', 'Cold Drinks', 'Bakery', 'Packing', 'Gas & Fuel']) {
+      if (!categoryNames.any((e) => e.toLowerCase() == c.toLowerCase())) categoryNames.add(c);
+    }
     var unit = unitNames.contains(_selectedUnit) ? _selectedUnit : unitNames.first;
     var secondaryUnit = 'None';
     var secondaryQty = 0.0;
