@@ -374,7 +374,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           // ExpansionTile ki upar/neeche ki lakeerein hatao (Card ke andar saaf dikhe).
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
-            key: PageStorageKey<String>('settings_card_$title'),
+            // ValueKey (PageStorageKey nahi): PageStorageKey ke neeche har TextField ka andar wala Scrollable usi
+            // PageStorage khane mein apna scroll offset (double) dhoondhta tha jahan ExpansionTile ne bool rakha —
+            // "type 'bool' is not a subtype of type 'double?'" crash. ValueKey PageStorage mein kuch nahi rakhta.
+            key: ValueKey<String>('settings_card_$title'),
             initiallyExpanded: false,
             maintainState: true, // band karne par bhi text fields ka likha hua na jaye
             tilePadding: const EdgeInsets.symmetric(horizontal: 16),
